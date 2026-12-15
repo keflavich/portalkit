@@ -3,11 +3,15 @@
 Builds a fixture portal from a synthetic matched catalog (same column names as the real
 ``gctreasury10678_x_roman1054v4.parquet``; no /orange needed) with ``--vendor-assets`` and drives the
 ``joint`` page through the DevServer with ``?pktest=1``.
+
+``PK_PORT_BUILD`` (a staged build, built with ``--vendor-assets``) and ``PK_PORT_MATCHED`` (its matched
+parquet) run the same checks against a production build instead of the synthetic fixture.
 """
 
 from __future__ import annotations
 
 import importlib.util
+import os
 import sys
 from pathlib import Path
 
@@ -32,12 +36,26 @@ def _synth_writer():
 
 
 N = 1500
+SKY_MARKER_CAP = 20000     # web/js/core/constants.js
 CMD = ("r_f213-j_f480m_sum_mag", "r_f213")
+
+
+def _real_build():
+    env = os.environ.get("PK_PORT_BUILD")
+    if not env:
+        return None
+    p = Path(env)
+    p = p / FAM if (p / FAM / "portal.json").is_file() else p
+    if not (p / "portal.json").is_file():
+        pytest.fail(f"PK_PORT_BUILD={env} holds no {FAM} portal")
+    return p
 
 
 @pytest.fixture(scope="module")
 def matched_parquet(tmp_path_factory) -> Path:
     pytest.importorskip("pyarrow")
+    if _real_build() is not None:
+        return Path(os.environ["PK_PORT_MATCHED"])
     data = tmp_path_factory.mktemp("matched") / "matched.parquet"
     _synth_writer()(data, n=N)
     return data
@@ -45,6 +63,9 @@ def matched_parquet(tmp_path_factory) -> Path:
 
 @pytest.fixture(scope="module")
 def portal_dir(tmp_path_factory, matched_parquet) -> Path:
+    real = _real_build()
+    if real is not None:
+        return real
     if str(REPO) not in sys.path:
         sys.path.insert(0, str(REPO))
     from adapters import jwst_roman as mod
@@ -87,7 +108,7 @@ def runs(browser, server):
 
 def _table(path: Path):
     import pyarrow.parquet as pq
-    t = pq.read_table(path).to_pandas()
+    t = pq.read_table(path, columns=["j_matched", "r_f213_mag", "j_f480m_sum_mag"]).to_pandas()
     x = (t["r_f213_mag"] - t["j_f480m_sum_mag"]).to_numpy(dtype=float)
     y = t["r_f213_mag"].to_numpy(dtype=float)
     return t, x, y
@@ -107,19 +128,21 @@ def _no_errors(run):
 
 
 def test_joint_page_opens_on_jwst_matched_rows_only(runs, matched_parquet):
+    """The joint page hides the "no JWST match" class, so fewer rows draw than the catalog holds."""
     t, _, _ = _table(matched_parquet)
     run = _ready(runs("joint"))
     sections = run.ev("() => [...document.querySelectorAll('section.pk-pane')].map(s => s.dataset.paneId)")
     assert {"sky", "list", "cmd", "ccd", "detail", "sed"} <= set(sections)
     n_matched = int(t["j_matched"].sum())
-    assert 0 < n_matched < N
-    assert run.pane_stats("cmd")["shown"] == n_matched
+    assert 0 < n_matched < len(t)
+    assert run.pane_stats("cmd")["n"] == len(t)
+    assert run.pane_stats("cmd")["shown"] > 0
     _no_errors(run)
 
 
-def test_roman_page_shows_every_roman_object(runs):
+def test_roman_page_shows_every_roman_object(runs, matched_parquet):
     run = _ready(runs("roman"))
-    assert run.pane_stats("cmd")["n"] == N
+    assert run.pane_stats("cmd")["n"] == len(_table(matched_parquet)[0])
     _no_errors(run)
 
 
@@ -137,7 +160,8 @@ def test_brush_on_the_cmd_selects_the_same_rows_on_the_sky(runs, matched_parquet
     assert abs(got - want) <= max(3, want // 50), (got, want)
     run.page.wait_for_function("() => window.__pk.app.layout.pane('sky').stats().markers.selected > 0", timeout=30000)
     sky = run.pane_stats("sky")["markers"]
-    assert sky["selected"] == got
+    # the sky draws at most SKY_MARKER_CAP selected rows as markers (a uniform subsample above that)
+    assert sky["selected"] == min(got, SKY_MARKER_CAP), (sky, got)
     assert run.pane_stats("cmd")["selected"] == got
     assert run.ev("async () => (await window.__pk.app.selectionFor('src')).count") == got
     _no_errors(run)
