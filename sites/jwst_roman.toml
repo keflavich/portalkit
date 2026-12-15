@@ -1,7 +1,7 @@
 # JWST-GC Treasury x Roman 1054 matched-catalog explorer (new portal, 2026-12-14).
 # Source catalog: jwst-gc-pipeline scripts/analysis/build_jwst_roman_matched_catalog.py.
-# PRERELEASE: Roman program 1054 release/embargo status is unconfirmed, so visibility is
-# "secure" until the maintainer says otherwise; do not flip it without asking.
+# PRERELEASE (JWST side: 2026-12-01 m8_dedup joint catalog, not release-ready).  Roman program
+# 1054 data are fully public, no embargo (maintainer, 2026-12-14), so visibility is "public".
 family = "jwst_roman"
 adapter = "adapters.jwst_roman:ADAPTER"
 tier_default = "A"
@@ -9,7 +9,7 @@ tier_default = "A"
 [[portal]]
 id = "jwst_roman"
 title = "JWST-GC x Roman portal"
-visibility = "secure"
+visibility = "public"
 legacy_dir = "/orange/adamginsburg/jwst/gc-treasury/catalogs_joint_roman"
 target_dir = "/orange/adamginsburg/jwst/gc-treasury/portals/jwst_roman"
 url = "https://starformation.astro.ufl.edu/jwst-gc-prerelease/jwst-roman-portal/"

@@ -105,10 +105,14 @@ catalog has about 2.9, so many Roman objects are blends of several JWST stars.
 
 ## Caveats
 
-- This is a **prerelease** build.  Roman program 1054 data are not necessarily public: check
-  the release status before sharing outside the team.
-- F212N is a narrow band and Roman F213 a wide one; `r_f213 - j_f212n_sum_mag` is a
-  consistency check, not zero for a reddened star.
+- This is a **prerelease** build: the JWST side is the 2026-12-01 `m8_dedup` joint catalog, which
+  is not release-ready.  Roman program 1054 data are public.
+- `r_f213 - j_f212n_sum_mag` (the `calib` axes) is about **+0.17 mag** for isolated stars, flat
+  in colour (Roman F158-F213 from 0.5 to 3.5) and for F213 = 16-20.  That is zero-point-like, not a
+  bandpass effect (F212N is narrow, F213 wide).  Its cause is not yet identified, and it is not
+  corrected here.
+- The JWST joint catalog covers only l = -0.25 to +0.76; Roman objects to the west have no JWST
+  match by construction (`match_class` = "no JWST match").
 - A JWST source inside a Roman PSF can be missed from the sum when more than 8 lie inside
   0.15"; `j_sum_truncated` flags those rows.
 """
