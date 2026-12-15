@@ -22,6 +22,7 @@ Tier A only.  Nothing is computed here; positions are the catalogs' own (no shif
 from __future__ import annotations
 
 import os
+import statistics
 from pathlib import Path
 
 import numpy as np
@@ -81,8 +82,10 @@ see those stars on the sky; select on the sky to see them on the diagrams.
 
 One row is one **Roman** object (Roman WFI, 0.11" pixels).  The nearest JWST source within
 0.15" is attached, with the number of JWST sources inside 0.15" (`j_n_within_radius`) and
-0.30" (`j_n_within_crowd`).  Roman has about 0.7 objects per square arcsec; the JWST joint
-catalog has about 2.9, so many Roman objects are blends of several JWST stars.
+0.30" (`j_n_within_crowd`).  Roman has about 0.7 objects per square arcsec.  The JWST joint
+catalog has about 8 per square arcsec counting all 20.5M rows, or about 2.2 counting only the 5.7M
+`cmd_default` rows (density over the 0.20 deg2 it occupies, from 3-12" occupied cells).  So many Roman
+objects are blends of several JWST stars.
 
 - `match_class`: **isolated (1 JWST)** = exactly one JWST source within 0.30"; **blend (2+
   JWST)** = more than one; **no JWST match** = none within 0.15".
@@ -132,10 +135,11 @@ def _frame_section() -> str:
     if not ok:
         return "- The frame check measured no block with a significant peak.\n"
     offs = sorted(b["off_mas"] for b in ok)
+    med = statistics.median(offs)
     pooled_txt = ("" if not pooled.get("ok") else f"; pooled over the footprint {pooled['off_mas']:.1f} mas")
     return (f"- Frame check: {len(ok)} Galactic-longitude blocks with a significant peak, "
             f"Roman-vs-JWST offset {offs[0]:.1f} to {offs[-1]:.1f} mas (median "
-            f"{offs[len(offs) // 2]:.1f} mas){pooled_txt}, against a {fc.get('tol_mas', 40):.0f} mas "
+            f"{med:.1f} mas){pooled_txt}, against a {fc.get('tol_mas', 40):.0f} mas "
             "tolerance.  The histogram peak against a dense reference can carry a few-mas bias, "
             "so this detects a gross frame problem; it is not a measurement of the tie.\n")
 
@@ -204,8 +208,8 @@ def _catalog(ctx) -> CatalogSpec:
     cls[matched & (crowd > 1)] = MATCH_LEVELS[1]
     t["match_class"] = cls.astype(str)
     q = np.full(n, QUALITY_LEVELS[2], dtype=object)
-    q[np.asarray(t["confused"], dtype=bool)] = QUALITY_LEVELS[1]
     q[np.asarray(t["r_ref_ok"], dtype=bool)] = QUALITY_LEVELS[0]
+    q[np.asarray(t["confused"], dtype=bool)] = QUALITY_LEVELS[1]     # confused always wins
     t["roman_quality"] = q.astype(str)
     t["j_cmd_ok"] = np.where(np.asarray(t["j_cmd_default"], dtype=bool), "yes", "no")
     tile = np.asarray(t["j_tile"], dtype=str)

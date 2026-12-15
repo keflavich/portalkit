@@ -41,7 +41,7 @@ def _write_matched(path: Path, n: int = N, seed: int = 5) -> None:
     rng = np.random.default_rng(seed)
     cls = np.arange(n) % 3                      # 0 isolated, 1 blend, 2 unmatched
     matched = cls < 2
-    crowd = np.where(cls == 0, 1, np.where(cls == 1, 3, 0)).astype("i2")
+    crowd = np.where(cls == 0, 1, np.where(cls == 1, 2 + (np.arange(n) // 3) % 2, 0)).astype("i2")
     t = {"roman_id": np.arange(n, dtype="i8") + 100,
          "ra": 266.4 + rng.uniform(-0.02, 0.02, n), "dec": -29.0 + rng.uniform(-0.02, 0.02, n),
          "l": rng.uniform(-0.1, 0.1, n), "b": rng.uniform(-0.1, 0.1, n),
@@ -122,10 +122,44 @@ def test_match_classes_follow_crowd_count(matched, tmp_path):
     assert "" not in set(np.asarray(t["j_tile"]))
 
 
-def test_reference_quality_requires_unconfused_ref_ok(matched, tmp_path):
+def test_blend_class_starts_at_two_sources(matched, tmp_path):
     t = mod.ADAPTER.datasets(_ctx("A", tmp_path))["src"].table
-    ref = np.asarray(t["roman_quality"]) == "reference"
-    assert not np.any(ref & np.asarray(t["confused"], dtype=bool) & ~np.asarray(t["r_ref_ok"], dtype=bool))
+    crowd = np.asarray(t["j_n_within_crowd"])
+    assert {2, 3} <= set(crowd.tolist())                 # the fixture exercises the threshold itself
+    cls = np.asarray(t["match_class"])
+    assert np.all(cls[crowd == 2] == mod.MATCH_LEVELS[1])
+    assert np.all(cls[crowd == 1] == mod.MATCH_LEVELS[0])
+
+
+def test_roman_quality_levels_are_exact(matched, tmp_path):
+    """reference = r_ref_ok and not confused; confused wins over r_ref_ok; everything else is other."""
+    t = mod.ADAPTER.datasets(_ctx("A", tmp_path))["src"].table
+    conf, ref = np.asarray(t["confused"], dtype=bool), np.asarray(t["r_ref_ok"], dtype=bool)
+    assert (conf & ref).any() and (ref & ~conf).any() and (~conf & ~ref).any()   # all branches populated
+    qual = np.asarray(t["roman_quality"])
+    assert set(qual) == set(mod.QUALITY_LEVELS)
+    assert np.all(qual[conf] == mod.QUALITY_LEVELS[1])
+    assert np.all(qual[ref & ~conf] == mod.QUALITY_LEVELS[0])
+    assert np.all(qual[~conf & ~ref] == mod.QUALITY_LEVELS[2])
+
+
+def _visible(t, preset):
+    """Rows a filter preset leaves visible: ``cats`` lists the levels that are switched OFF."""
+    keep = np.ones(len(t), dtype=bool)
+    for col, hidden in preset.data["filters"]["cats"].items():
+        keep &= ~np.isin(np.asarray(t[col]), hidden)
+    return keep
+
+
+def test_filter_presets_keep_the_rows_they_name(matched, tmp_path):
+    cat = mod.ADAPTER.datasets(_ctx("A", tmp_path))["src"]
+    t, presets = cat.table, {p.key: p for p in cat.presets}
+    cls, qual = np.asarray(t["match_class"]), np.asarray(t["roman_quality"])
+    assert np.array_equal(_visible(t, presets["matched"]), cls != mod.MATCH_LEVELS[2])
+    assert np.array_equal(_visible(t, presets["isolated"]), cls == mod.MATCH_LEVELS[0])
+    ref = _visible(t, presets["reference"])
+    assert np.array_equal(ref, (cls == mod.MATCH_LEVELS[0]) & (qual == mod.QUALITY_LEVELS[0]))
+    assert 0 < ref.sum() < (cls == mod.MATCH_LEVELS[0]).sum()
 
 
 def test_every_magnitude_filter_is_declared_ab(matched, tmp_path):
@@ -176,6 +210,7 @@ def test_pages_reference_known_datasets(matched, tmp_path):
     # the joint pages open on JWST-matched rows only; the Roman-only page shows everything
     byid = {p.id: p for p in pages}
     assert byid["joint"].state["filters:src"]["cats"]["match_class"] == [mod.MATCH_LEVELS[2]]
+    assert byid["jwst"].state["filters:src"]["cats"]["match_class"] == [mod.MATCH_LEVELS[2]]   # JWST-only: matched rows
     assert "filters:src" not in byid["roman"].state
 
 
@@ -224,3 +259,31 @@ def _panes(node):
     elif isinstance(node, list):
         for v in node:
             yield from _panes(v)
+
+
+def _frame_check(path: Path, offs) -> None:
+    import json
+    blocks = [{"ok": True, "off_mas": float(o)} for o in offs]
+    path.write_text(json.dumps({"blocks": blocks, "pooled": {"ok": True, "off_mas": 2.7}}), encoding="utf-8")
+
+
+def test_frame_check_is_a_registered_input(matched, tmp_path):
+    _frame_check(matched.with_name("frame_check.json"), [2.0, 3.0])
+    ctx = _ctx("A", tmp_path)
+    mod.ADAPTER.datasets(ctx)
+    assert matched.with_name("frame_check.json") in ctx.inputs
+    assert matched in ctx.inputs
+
+
+def test_readme_quotes_the_true_median_of_the_frame_blocks(matched, tmp_path):
+    # six blocks: the median is the mean of the middle two (2.4), not the upper middle element (2.5)
+    _frame_check(matched.with_name("frame_check.json"), [2.1, 2.3, 2.5, 3.9, 3.9, 2.1])
+    md = mod.ADAPTER.datasets(_ctx("A", tmp_path))["readme"].markdown
+    assert "median 2.4 mas" in md and "median 2.5 mas" not in md
+    assert "2.1 to 3.9 mas" in md and "pooled over the footprint 2.7 mas" in md
+
+
+def test_readme_says_so_when_the_frame_check_is_missing(matched, tmp_path):
+    assert not matched.with_name("frame_check.json").exists()
+    md = mod.ADAPTER.datasets(_ctx("A", tmp_path))["readme"].markdown
+    assert "**not present**" in md

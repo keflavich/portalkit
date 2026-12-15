@@ -122,6 +122,14 @@ def _ready(run):
     return run
 
 
+def _list_rows(run, want):
+    """Wait for the list pane to report ``want`` rows after the page's filters."""
+    run.page.wait_for_function(
+        "(w) => { const h = window.__pk.app.layout.pane('list'); const s = h && h.stats(); return !!(s && s.rows === w); }",
+        arg=int(want), timeout=60000)
+    assert run.pane_stats("list")["rows"] == want
+
+
 def _no_errors(run):
     errs = run.errors(allow=(_plugin().ABORTED_LOAD,))
     assert not errs, errs
@@ -137,12 +145,15 @@ def test_joint_page_opens_on_jwst_matched_rows_only(runs, matched_parquet):
     assert 0 < n_matched < len(t)
     assert run.pane_stats("cmd")["n"] == len(t)
     assert run.pane_stats("cmd")["shown"] > 0
+    # the list pane counts the FILTERED rows (the scatter's `shown` ignores filters at density tier)
+    _list_rows(run, n_matched)
     _no_errors(run)
 
 
 def test_roman_page_shows_every_roman_object(runs, matched_parquet):
     run = _ready(runs("roman"))
     assert run.pane_stats("cmd")["n"] == len(_table(matched_parquet)[0])
+    _list_rows(run, len(_table(matched_parquet)[0]))
     _no_errors(run)
 
 
